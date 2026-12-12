@@ -1,30 +1,33 @@
-use std::env::{ArgsOs, args_os};
+use std::env::args_os;
 use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
+use std::fs;
 use std::fs::read_dir;
 use std::path::PathBuf;
-use std::str::FromStr;
 
 struct DuFile {
-    name: String,
+    name: OsString,
     size: u64,
 }
 
 impl Display for DuFile {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:<10} {}", self.size, self.name)
+        write!(f, "{:<10} {}", self.size, self.name.to_string_lossy())
     }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let args: Vec<OsString> = args_os().collect();
-    let path_arg = args
-        .get(1)
-        .ok_or("Please determine a path argument")?
-        .to_str()
-        .ok_or("Invalid UTF-8 in path")?;
-    let path = PathBuf::from_str(path_arg)?;
+    let path_arg = args_os().nth(1).ok_or("Укажи путь к каталогу")?;
+    let path = PathBuf::from(path_arg);
+    let lines = run(&path)?;
+    for line in lines {
+        println!("{}", line)
+    }
+    Ok(())
+}
+
+fn run(path: &PathBuf) -> Result<Vec<String>, Box<dyn Error>> {
     if !path.exists() {
         eprintln!("{:?} does not exist", path);
     }
@@ -36,14 +39,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     for entry in read_dir {
         if let Ok(entry) = entry {
             let metadata = entry.path().symlink_metadata()?;
+            if !metadata.is_file() {
+                continue;
+            }
             du_files.push(DuFile {
-                name: entry.file_name().into_string().unwrap(),
+                name: entry.file_name(),
                 size: metadata.len(),
             });
         }
     }
+    let mut lines = vec![];
     for du_file in du_files {
-        println!("{}", du_file)
+        lines.push(du_file.to_string())
     }
+    Ok(lines)
+}
+
+#[test]
+fn du() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().to_path_buf();
+    fs::write(path.join("f1"), [1, 2, 3, 4].as_ref())?;
+    fs::write(path.join("f2"), [1, 2, 3, 4, 5, 6].as_ref())?;
+    let mut lines = run(&path)?;
+    lines.sort();
+    assert_eq!(lines, vec!["4          f1", "6          f2"]);
     Ok(())
 }
