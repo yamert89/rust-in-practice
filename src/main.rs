@@ -3,12 +3,19 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt::{Display, Formatter};
 use std::fs;
-use std::fs::read_dir;
+use std::fs::{File, read_dir};
+use std::io::{Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
 struct DuFile {
     name: OsString,
     size: u64,
+}
+
+enum SizeMode {
+    Apparent,
+    Allocated,
 }
 
 impl Display for DuFile {
@@ -20,21 +27,29 @@ impl Display for DuFile {
 fn main() -> Result<(), Box<dyn Error>> {
     let path_arg = args_os().nth(1).ok_or("Укажи путь к каталогу")?;
     let path = PathBuf::from(path_arg);
-    let lines = run(&path)?;
+    let allocated = args_os().nth(2);
+    let size_mode = match allocated {
+        Some(v) if v.eq("--allocated") => SizeMode::Allocated,
+        None => SizeMode::Apparent,
+        Some(v) => {
+            return Err(format!("Unknown argument: {}", v.to_string_lossy()).into());
+        }
+    };
+    let lines = run(&path, &size_mode)?;
     for line in lines {
         println!("{}", line)
     }
     Ok(())
 }
 
-fn run(path: &PathBuf) -> Result<Vec<String>, Box<dyn Error>> {
+fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Error>> {
     if !path.exists() {
         eprintln!("{:?} does not exist", path);
     }
     if !path.is_dir() {
         eprintln!("{:?} is not a directory", path);
     }
-    let du_files = scan(&path)?;
+    let du_files = scan(&path, size_mode)?;
     let mut lines = vec![];
     for du_file in du_files {
         lines.push(du_file.to_string())
@@ -42,7 +57,7 @@ fn run(path: &PathBuf) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(lines)
 }
 
-fn scan(path: &PathBuf) -> Result<Vec<DuFile>, Box<dyn Error>> {
+fn scan(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<DuFile>, Box<dyn Error>> {
     let read_dir = read_dir(path)?;
     let mut du_files: Vec<DuFile> = vec![];
     for entry in read_dir {
@@ -50,9 +65,12 @@ fn scan(path: &PathBuf) -> Result<Vec<DuFile>, Box<dyn Error>> {
             let metadata = entry.path().symlink_metadata()?;
             let size: u64;
             if metadata.is_file() {
-                size = metadata.len();
+                size = match size_mode {
+                    SizeMode::Allocated => metadata.blocks() * 512,
+                    SizeMode::Apparent => metadata.len(),
+                };
             } else if metadata.is_dir() {
-                size = scan(&entry.path())?.iter().map(|p| p.size).sum();
+                size = scan(&entry.path(), size_mode)?.iter().map(|p| p.size).sum();
             } else {
                 continue;
             }
@@ -74,11 +92,25 @@ fn du() -> Result<(), Box<dyn Error>> {
     let inner = path.join("dir");
     fs::create_dir(&inner)?;
     fs::write(inner.join("f3"), [1, 2, 3, 4, 5].as_ref())?;
-    let mut lines = run(&path)?;
+    let mut lines = run(&path, &SizeMode::Apparent)?;
     lines.sort();
     assert_eq!(
         lines,
         vec!["4          f1", "5          dir", "6          f2"]
     );
+    Ok(())
+}
+
+#[test]
+fn du_sparce() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().to_path_buf();
+    let mut file = File::create(path.join("f1"))?;
+    file.write_all([1, 2, 3, 4].as_ref())?;
+    file.seek(SeekFrom::Start(1024 * 1024))?;
+    file.write_all([1, 2, 3, 4].as_ref())?;
+    let files = scan(&path, &SizeMode::Allocated)?;
+    let files2 = scan(&path, &SizeMode::Apparent)?;
+    assert!(files[0].size < files2[0].size);
     Ok(())
 }
