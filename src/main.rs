@@ -51,7 +51,8 @@ fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Erro
         eprintln!("{:?} is not a directory", path);
     }
     let mut scanned_nodes: HashSet<(u64, u64)> = HashSet::new();
-    let du_files = scan_dir(&path, size_mode, &mut scanned_nodes)?;
+    let mut du_files = scan_dir(&path, size_mode, &mut scanned_nodes)?;
+    du_files.sort_by(|a, b| b.size.cmp(&a.size));
     let mut lines = vec![];
     for du_file in du_files {
         lines.push(du_file.to_string())
