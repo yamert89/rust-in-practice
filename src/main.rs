@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::env::args_os;
 use std::error::Error;
 use std::ffi::OsString;
@@ -49,7 +50,8 @@ fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Erro
     if !path.is_dir() {
         eprintln!("{:?} is not a directory", path);
     }
-    let du_files = scan(&path, size_mode)?;
+    let mut scanned_nodes: HashSet<(u64, u64)> = HashSet::new();
+    let du_files = scan_dir(&path, size_mode, &mut scanned_nodes)?;
     let mut lines = vec![];
     for du_file in du_files {
         lines.push(du_file.to_string())
@@ -57,7 +59,11 @@ fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Erro
     Ok(lines)
 }
 
-fn scan(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<DuFile>, Box<dyn Error>> {
+fn scan_dir(
+    path: &PathBuf,
+    size_mode: &SizeMode,
+    scanned_nodes: &mut HashSet<(u64, u64)>,
+) -> Result<Vec<DuFile>, Box<dyn Error>> {
     let read_dir = read_dir(path)?;
     let mut du_files: Vec<DuFile> = vec![];
     for entry in read_dir {
@@ -65,12 +71,19 @@ fn scan(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<DuFile>, Box<dyn Err
             let metadata = entry.path().symlink_metadata()?;
             let size: u64;
             if metadata.is_file() {
-                size = match size_mode {
-                    SizeMode::Allocated => metadata.blocks() * 512,
-                    SizeMode::Apparent => metadata.len(),
-                };
+                let added = scanned_nodes.insert((metadata.dev(), metadata.ino()));
+                size = match added {
+                    true => match size_mode {
+                        SizeMode::Allocated => metadata.blocks() * 512,
+                        SizeMode::Apparent => metadata.len(),
+                    },
+                    false => 0,
+                }
             } else if metadata.is_dir() {
-                size = scan(&entry.path(), size_mode)?.iter().map(|p| p.size).sum();
+                size = scan_dir(&entry.path(), size_mode, scanned_nodes)?
+                    .iter()
+                    .map(|p| p.size)
+                    .sum();
             } else {
                 continue;
             }
@@ -102,15 +115,28 @@ fn du() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn du_sparce() -> Result<(), Box<dyn Error>> {
+fn du_sparse() -> Result<(), Box<dyn Error>> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().to_path_buf();
     let mut file = File::create(path.join("f1"))?;
     file.write_all([1, 2, 3, 4].as_ref())?;
     file.seek(SeekFrom::Start(1024 * 1024))?;
     file.write_all([1, 2, 3, 4].as_ref())?;
-    let files = scan(&path, &SizeMode::Allocated)?;
-    let files2 = scan(&path, &SizeMode::Apparent)?;
+    let files = scan_dir(&path, &SizeMode::Allocated, &mut HashSet::new())?;
+    let files2 = scan_dir(&path, &SizeMode::Apparent, &mut HashSet::new())?;
     assert!(files[0].size < files2[0].size);
+    Ok(())
+}
+
+#[test]
+fn links() -> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().to_path_buf();
+    fs::write(path.join("f1"), [1, 2, 3, 4].as_ref())?;
+    fs::hard_link(path.join("f1"), path.join("f2"))?;
+    let files = scan_dir(&path, &SizeMode::Apparent, &mut HashSet::new())?;
+    let size: u64 = files.iter().map(|f| f.size).sum();
+
+    assert_eq!(size, 4);
     Ok(())
 }
