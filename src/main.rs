@@ -1,3 +1,6 @@
+mod scan_error;
+
+use crate::scan_error::ScanError;
 use std::collections::HashSet;
 use std::env::args_os;
 use std::error::Error;
@@ -65,7 +68,10 @@ fn scan_dir(
     size_mode: &SizeMode,
     scanned_nodes: &mut HashSet<(u64, u64)>,
 ) -> Result<Vec<DuFile>, Box<dyn Error>> {
-    let read_dir = read_dir(path)?;
+    let read_dir = read_dir(path).map_err(|e| ScanError {
+        path: path.clone(),
+        source: e,
+    })?;
     let mut du_files: Vec<DuFile> = vec![];
     for entry in read_dir {
         if let Ok(entry) = entry {
