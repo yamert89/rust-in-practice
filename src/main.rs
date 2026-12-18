@@ -11,6 +11,7 @@ use std::fs::{File, read_dir};
 use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 struct DuFile {
     name: OsString,
@@ -28,7 +29,28 @@ impl Display for DuFile {
     }
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> ExitCode {
+    match try_main() {
+        Ok((path, size_mode)) => match run(&path, &size_mode) {
+            Ok(lines) => {
+                for line in lines {
+                    println!("{}", line)
+                }
+            }
+            Err(e) => {
+                eprintln!("{}", e);
+                return ExitCode::FAILURE;
+            }
+        },
+        Err(err) => {
+            eprintln!("{}", err);
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn try_main() -> Result<(PathBuf, SizeMode), Box<dyn Error>> {
     let path_arg = args_os().nth(1).ok_or("Укажи путь к каталогу")?;
     let path = PathBuf::from(path_arg);
     let allocated = args_os().nth(2);
@@ -39,11 +61,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             return Err(format!("Unknown argument: {}", v.to_string_lossy()).into());
         }
     };
-    let lines = run(&path, &size_mode)?;
-    for line in lines {
-        println!("{}", line)
-    }
-    Ok(())
+    Ok((path, size_mode))
 }
 
 fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Error>> {
