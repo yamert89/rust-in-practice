@@ -15,6 +15,7 @@ struct DuFile {
     size: u64,
 }
 
+#[derive(Debug, PartialEq)]
 enum SizeMode {
     Apparent,
     Allocated,
@@ -27,7 +28,8 @@ struct Preferences {
 }
 
 fn main() -> ExitCode {
-    match read_args() {
+    let args = args_os().skip(1);
+    match read_args(args) {
         Ok(Preferences {
             path,
             size_mode,
@@ -51,19 +53,23 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn read_args() -> Result<Preferences, Box<dyn Error>> {
-    let path_arg = args_os().nth(1).ok_or("Укажи путь к каталогу")?;
+fn read_args<T: IntoIterator<Item = OsString>>(args: T) -> Result<Preferences, Box<dyn Error>> {
+    let mut args = args.into_iter();
+    let path_arg = args.next().ok_or("Define directory")?;
     let path = PathBuf::from(path_arg);
-    let args: Vec<OsString> = args_os().collect();
     let mut size_mode = SizeMode::Apparent;
     let mut human_readable = false;
-    for arg in &args[2..] {
-        if arg.eq("--allocated") {
-            size_mode = SizeMode::Allocated
-        } else if arg.eq("--human-readable") {
-            human_readable = true
+    loop {
+        if let Some(arg) = args.next() {
+            if arg.eq("--allocated") {
+                size_mode = SizeMode::Allocated
+            } else if arg.eq("--human-readable") {
+                human_readable = true
+            } else {
+                return Err(format!("Unknown argument: {}", arg.to_string_lossy()).into());
+            }
         } else {
-            return Err(format!("Unknown argument: {}", arg.to_string_lossy()).into());
+            break;
         }
     }
     Ok(Preferences {
@@ -121,7 +127,7 @@ fn du() -> Result<(), Box<dyn Error>> {
     let inner = path.join("dir");
     fs::create_dir(&inner)?;
     fs::write(inner.join("f3"), [1, 2, 3, 4, 5].as_ref())?;
-    let mut lines = run(&path, &SizeMode::Apparent, false)?;
+    let lines = run(&path, &SizeMode::Apparent, false)?;
     assert_eq!(
         lines,
         vec!["6          f2", "5          dir", "4          f1"]
@@ -135,4 +141,22 @@ fn format_s() {
     assert_eq!(format_size(1950), "1.9 KiB");
     assert_eq!(format_size(0), "0 B");
     assert_eq!(format_size(1024 * 1024 * 1024 * 1024 + 100), "1 TiB");
+}
+
+#[test]
+fn args() {
+    let args = read_args(vec![
+        OsString::from("."),
+        OsString::from("--human-readable"),
+        OsString::from("--allocated"),
+    ]);
+    let expected = Preferences {
+        path: PathBuf::from("."),
+        size_mode: SizeMode::Allocated,
+        human_readable: true,
+    };
+    let actual = args.unwrap();
+    assert_eq!(actual.size_mode, SizeMode::Allocated);
+    assert_eq!(actual.path, expected.path);
+    assert_eq!(actual.human_readable, expected.human_readable);
 }
