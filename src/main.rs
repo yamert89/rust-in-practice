@@ -74,30 +74,43 @@ fn scan_dir(
     })?;
     let mut du_files: Vec<DuFile> = vec![];
     for entry in read_dir {
-        if let Ok(entry) = entry {
-            let metadata = entry.path().symlink_metadata()?;
-            let size: u64;
-            if metadata.is_file() {
-                let added = scanned_nodes.insert((metadata.dev(), metadata.ino()));
-                size = match added {
-                    true => match size_mode {
-                        SizeMode::Allocated => metadata.blocks() * 512,
-                        SizeMode::Apparent => metadata.len(),
-                    },
-                    false => 0,
+        match entry {
+            Ok(entry) => {
+                let entry_path = entry.path();
+                let metadata = entry_path.symlink_metadata().map_err(|e| ScanError {
+                    path: entry_path.clone(),
+                    source: e,
+                })?;
+                let size: u64;
+                if metadata.is_file() {
+                    let added = scanned_nodes.insert((metadata.dev(), metadata.ino()));
+                    size = match added {
+                        true => match size_mode {
+                            SizeMode::Allocated => metadata.blocks() * 512,
+                            SizeMode::Apparent => metadata.len(),
+                        },
+                        false => 0,
+                    }
+                } else if metadata.is_dir() {
+                    size = scan_dir(&entry_path, size_mode, scanned_nodes)?
+                        .iter()
+                        .map(|p| p.size)
+                        .sum();
+                } else {
+                    continue;
                 }
-            } else if metadata.is_dir() {
-                size = scan_dir(&entry.path(), size_mode, scanned_nodes)?
-                    .iter()
-                    .map(|p| p.size)
-                    .sum();
-            } else {
-                continue;
+                du_files.push(DuFile {
+                    name: entry.file_name(),
+                    size,
+                });
             }
-            du_files.push(DuFile {
-                name: entry.file_name(),
-                size,
-            });
+            Err(e) => {
+                return Err(ScanError {
+                    path: path.clone(),
+                    source: e,
+                }
+                .into());
+            }
         }
     }
     Ok(du_files)
