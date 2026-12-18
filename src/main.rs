@@ -1,15 +1,12 @@
+mod scan;
 mod scan_error;
 
-use crate::scan_error::ScanError;
+use crate::scan::scan_dir;
 use std::collections::HashSet;
 use std::env::args_os;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fmt::{Display, Formatter};
 use std::fs;
-use std::fs::{File, read_dir};
-use std::io::{Seek, SeekFrom, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -23,15 +20,19 @@ enum SizeMode {
     Allocated,
 }
 
-impl Display for DuFile {
-    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:<10} {}", self.size, self.name.to_string_lossy())
-    }
+struct Preferences {
+    path: PathBuf,
+    size_mode: SizeMode,
+    human_readable: bool,
 }
 
 fn main() -> ExitCode {
-    match try_main() {
-        Ok((path, size_mode)) => match run(&path, &size_mode) {
+    match read_args() {
+        Ok(Preferences {
+            path,
+            size_mode,
+            human_readable,
+        }) => match run(&path, &size_mode, human_readable) {
             Ok(lines) => {
                 for line in lines {
                     println!("{}", line)
@@ -50,21 +51,33 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn try_main() -> Result<(PathBuf, SizeMode), Box<dyn Error>> {
+fn read_args() -> Result<Preferences, Box<dyn Error>> {
     let path_arg = args_os().nth(1).ok_or("Укажи путь к каталогу")?;
     let path = PathBuf::from(path_arg);
-    let allocated = args_os().nth(2);
-    let size_mode = match allocated {
-        Some(v) if v.eq("--allocated") => SizeMode::Allocated,
-        None => SizeMode::Apparent,
-        Some(v) => {
-            return Err(format!("Unknown argument: {}", v.to_string_lossy()).into());
+    let args: Vec<OsString> = args_os().collect();
+    let mut size_mode = SizeMode::Apparent;
+    let mut human_readable = false;
+    for arg in &args[2..] {
+        if arg.eq("--allocated") {
+            size_mode = SizeMode::Allocated
+        } else if arg.eq("--human-readable") {
+            human_readable = true
+        } else {
+            return Err(format!("Unknown argument: {}", arg.to_string_lossy()).into());
         }
-    };
-    Ok((path, size_mode))
+    }
+    Ok(Preferences {
+        path,
+        size_mode,
+        human_readable,
+    })
 }
 
-fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Error>> {
+fn run(
+    path: &PathBuf,
+    size_mode: &SizeMode,
+    human_readable: bool,
+) -> Result<Vec<String>, Box<dyn Error>> {
     if !path.exists() {
         eprintln!("{:?} does not exist", path);
     }
@@ -76,62 +89,27 @@ fn run(path: &PathBuf, size_mode: &SizeMode) -> Result<Vec<String>, Box<dyn Erro
     du_files.sort_by(|a, b| b.size.cmp(&a.size));
     let mut lines = vec![];
     for du_file in du_files {
-        lines.push(du_file.to_string())
+        let size = if human_readable {
+            format_size(du_file.size)
+        } else {
+            du_file.size.to_string()
+        };
+        lines.push(format!("{:<10} {}", size, du_file.name.to_string_lossy()));
     }
     Ok(lines)
 }
 
-fn scan_dir(
-    path: &PathBuf,
-    size_mode: &SizeMode,
-    scanned_nodes: &mut HashSet<(u64, u64)>,
-) -> Result<Vec<DuFile>, Box<dyn Error>> {
-    let read_dir = read_dir(path).map_err(|e| ScanError {
-        path: path.clone(),
-        source: e,
-    })?;
-    let mut du_files: Vec<DuFile> = vec![];
-    for entry in read_dir {
-        match entry {
-            Ok(entry) => {
-                let entry_path = entry.path();
-                let metadata = entry_path.symlink_metadata().map_err(|e| ScanError {
-                    path: entry_path.clone(),
-                    source: e,
-                })?;
-                let size: u64;
-                if metadata.is_file() {
-                    let added = scanned_nodes.insert((metadata.dev(), metadata.ino()));
-                    size = match added {
-                        true => match size_mode {
-                            SizeMode::Allocated => metadata.blocks() * 512,
-                            SizeMode::Apparent => metadata.len(),
-                        },
-                        false => 0,
-                    }
-                } else if metadata.is_dir() {
-                    size = scan_dir(&entry_path, size_mode, scanned_nodes)?
-                        .iter()
-                        .map(|p| p.size)
-                        .sum();
-                } else {
-                    continue;
-                }
-                du_files.push(DuFile {
-                    name: entry.file_name(),
-                    size,
-                });
-            }
-            Err(e) => {
-                return Err(ScanError {
-                    path: path.clone(),
-                    source: e,
-                }
-                .into());
-            }
-        }
+const UNITS: [&str; 7] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+
+fn format_size(bytes: u64) -> String {
+    let mut dividend = bytes as f64;
+    let mut idx = 0;
+    while dividend >= 1024.0 {
+        dividend /= 1024.0;
+        idx += 1;
     }
-    Ok(du_files)
+    let value = format!("{:.1}", dividend);
+    format!("{} {}", value.trim_end_matches(".0"), UNITS[idx])
 }
 
 #[test]
@@ -143,38 +121,18 @@ fn du() -> Result<(), Box<dyn Error>> {
     let inner = path.join("dir");
     fs::create_dir(&inner)?;
     fs::write(inner.join("f3"), [1, 2, 3, 4, 5].as_ref())?;
-    let mut lines = run(&path, &SizeMode::Apparent)?;
-    lines.sort();
+    let mut lines = run(&path, &SizeMode::Apparent, false)?;
     assert_eq!(
         lines,
-        vec!["4          f1", "5          dir", "6          f2"]
+        vec!["6          f2", "5          dir", "4          f1"]
     );
     Ok(())
 }
 
 #[test]
-fn du_sparse() -> Result<(), Box<dyn Error>> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().to_path_buf();
-    let mut file = File::create(path.join("f1"))?;
-    file.write_all([1, 2, 3, 4].as_ref())?;
-    file.seek(SeekFrom::Start(1024 * 1024))?;
-    file.write_all([1, 2, 3, 4].as_ref())?;
-    let files = scan_dir(&path, &SizeMode::Allocated, &mut HashSet::new())?;
-    let files2 = scan_dir(&path, &SizeMode::Apparent, &mut HashSet::new())?;
-    assert!(files[0].size < files2[0].size);
-    Ok(())
-}
-
-#[test]
-fn links() -> Result<(), Box<dyn Error>> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().to_path_buf();
-    fs::write(path.join("f1"), [1, 2, 3, 4].as_ref())?;
-    fs::hard_link(path.join("f1"), path.join("f2"))?;
-    let files = scan_dir(&path, &SizeMode::Apparent, &mut HashSet::new())?;
-    let size: u64 = files.iter().map(|f| f.size).sum();
-
-    assert_eq!(size, 4);
-    Ok(())
+fn format_s() {
+    assert_eq!(format_size(1000), "1000 B");
+    assert_eq!(format_size(1950), "1.9 KiB");
+    assert_eq!(format_size(0), "0 B");
+    assert_eq!(format_size(1024 * 1024 * 1024 * 1024 + 100), "1 TiB");
 }
