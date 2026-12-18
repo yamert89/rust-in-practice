@@ -33,6 +33,7 @@ Cargo package. Run Cargo commands from that project's directory.
 | Project | Status | What you build | Start here |
 | --- | --- | --- | --- |
 | `mytop` | Core learning scope complete | An interactive process monitor using `/proc` | [Overview](mytop/README.md) · [Work plan](mytop/PLAN.md) |
+| `mydu` | Core learning scope complete | A directory analyzer with logical and allocated sizes, hard-link accounting, and readable output | [Overview](mydu/README.md) · [Work plan](mydu/PLAN.md) |
 
 The implementation is available as a reference. If you want to solve the stages
 independently, begin with the work plan and create your own Cargo project before
@@ -40,14 +41,14 @@ reading `src/`.
 
 ## Learning roadmap
 
-Only `mytop` is included so far. The other entries are future practice ideas;
-their directories and detailed plans will be added as work begins. The order and
-depth can be adapted to your interests.
+The first two projects, `mytop` and `mydu`, include implementations and work
+plans. The remaining entries are future practice ideas. The order and depth
+can be adapted to your interests.
 
 | # | Project | Rust practice | Linux practice |
 | --- | --- | --- | --- |
 | 1 | [Process monitor: `mytop`](mytop/README.md) | Ownership and borrowing with state, enums, modules, closures, `Drop` | `/proc`, CPU counters, terminal output, keyboard input |
-| 2 | Directory analyzer, a small `du` | Recursion, iterators, custom errors, generics and trait bounds when needed | Files, links, inodes, permissions, logical and allocated sizes |
+| 2 | [Directory analyzer: `mydu`](mydu/README.md) | Recursion, iterators, custom errors, generics and trait bounds when needed | Files, links, inodes, permissions, logical and allocated sizes |
 | 3 | Task runner | Threads, `move`, channels, `Send`/`Sync`, shared state when needed | Child processes, pipes, exit codes, signals |
 | 4 | Log watcher, a small multi-file `tail -f` | Buffers, byte slices, lifetimes, state and resource ownership | File descriptors, `inotify`, renaming and log rotation |
 | 5 | Local key-value service and client | Crate boundaries, traits, serialization, then `async`/`await` | Unix sockets, TCP, protocols, nonblocking I/O, systemd |
