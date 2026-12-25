@@ -16,7 +16,11 @@ fn success() -> std::io::Result<()> {
         .output()?;
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("<hello world>\n"), "{stdout:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("<hello world>\n"),
+        "stdout: {stdout:?}, stderr: {stderr:?}"
+    );
     Ok(())
 }
 
@@ -31,5 +35,41 @@ fn out_and_err() -> std::io::Result<()> {
     assert!(stdout.contains("out\n"), "{stdout:?}");
     assert!(stderr.contains("err\n"), "{stderr:?}");
     assert!(stdout.contains("exit status: 7"), "{stdout:?}");
+    Ok(())
+}
+
+#[test]
+fn trailing_separator_is_rejected() -> std::io::Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_task-runner"))
+        .args(["printf", "first", ":::"])
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "stderr: {stderr:?}");
+    assert!(stderr.contains("Empty task found"), "stderr: {stderr:?}");
+    Ok(())
+}
+
+#[test]
+fn leading_separator_is_rejected() -> std::io::Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_task-runner"))
+        .args([":::", "printf", "first"])
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "stderr: {stderr:?}");
+    assert!(stderr.contains("unexpected"), "stderr: {stderr:?}");
+    Ok(())
+}
+
+#[test]
+fn consecutive_separators_are_rejected() -> std::io::Result<()> {
+    let output = Command::new(env!("CARGO_BIN_EXE_task-runner"))
+        .args(["printf", "first", ":::", ":::", "printf", "second"])
+        .output()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "stderr: {stderr:?}");
+    assert!(stderr.contains("Usage:"), "stderr: {stderr:?}");
     Ok(())
 }
